@@ -1,8 +1,9 @@
 ---
 name: nv-reason-cxr
 description: Used for command-shape or live NV-Reason-CXR chest X-ray reasoning smoke tests. Not for diagnosis or clinical reporting.
-license: Apache-2.0
+license: Apache-2.0 AND CC-BY-4.0
 allowed-tools: Bash
+permissions: [env, file_read, file_write, network, shell]
 metadata:
   author: NVIDIA MedTech Team
   tags:
@@ -10,6 +11,7 @@ metadata:
     - CXR
     - reasoning
 ---
+
 
 # NV-Reason-CXR
 
@@ -23,16 +25,21 @@ metadata:
 - Run `scripts/run_nv_reason_cxr.py` through the documented command below; pass `--out-dir` only for generated fixtures or harness-managed artifact directories.
 - If a host agent exposes `run_script`, use `run_script("scripts/run_nv_reason_cxr.py", args=[...])`; otherwise run the Bash/Python command shown below.
 - Check the emitted JSON and paired verifier guidance before treating the run as evidence.
-- When reporting a completed run, return the full wrapper JSON or at minimum
-  the complete `output.response_text` exactly as emitted, including any
-  model-generated `<think>...</think>` and `<answer>...</answer>` sections. Do
-  not collapse the result to labels unless the user explicitly asks for a
-  summary.
+- Use `--backend hf-space-api` only when the user asks for the hosted API and
+  confirms the image and prompt may be sent to a public Hugging Face Space;
+  then pass `--confirm-public-upload`. Without that flag the wrapper refuses
+  to upload. Otherwise use the default local backend.
+- When reporting a completed run, return the model's `<answer>...</answer>`
+  section from `output.response_text` exactly as emitted (or the whole
+  `response_text` if it has no answer tags), and say the full output is in the
+  wrapper JSON. Do not repeat the `<think>...</think>` reasoning unless the
+  user asks for it. Do not collapse the result to labels unless the user
+  explicitly asks for a summary.
 
 ## Available Scripts
 | Script | Purpose | Arguments |
 |---|---|---|
-| `scripts/run_nv_reason_cxr.py` | Primary entrypoint declared by skill_manifest.yaml. | `PATH_TO_CXR_OR_FIXTURE [--out-dir OUT_DIR] [--backend local\|hf-space-api] [--mock] [--check-setup]` |
+| `scripts/run_nv_reason_cxr.py` | Primary entrypoint declared by skill_manifest.yaml. | `PATH_TO_CXR_OR_FIXTURE [--out-dir OUT_DIR] [--backend local\|hf-space-api] [--confirm-public-upload] [--mock] [--check-setup]` |
 
 ## Prerequisites
 - Local backend requirements: GPU/CUDA when declared by the manifest; Python packages listed in `runtime.side_effects.pip_packages`.
@@ -57,7 +64,7 @@ metadata:
 | Empty or schema-invalid output | Wrong input path, unsupported modality, or upstream failure. | Re-run with a known fixture and inspect the wrapper JSON plus stderr. |
 | Validation gate failure | Output violated a declared engineering invariant. | Keep the failed evidence pack and use the gate message to repair inputs or wrapper code. |
 
-Runs NVIDIA-Medtech [`NV-Reason-CXR-3B`](https://github.com/NVIDIA-Medtech/NV-Reason-CXR)
+Runs NVIDIA-Medtech [`NV-Reason-CXR-3B`](https://github.com/NVIDIA-Medtech/NV-Reason-CXR/tree/83a4d51c9fbbff68156a5f01796f04e26519b6ad)
 for chest X-ray image interpretation through either the documented local
 Hugging Face Transformers inference path or the public Hugging Face Space API.
 The wrapper does not reimplement the model, image preprocessing, or decoding.
@@ -80,12 +87,12 @@ python skills/nv-reason-cxr/scripts/run_nv_reason_cxr.py PATH_TO_CXR_OR_FIXTURE 
   --backend local
 ```
 
-For public API inference without local model packages, use:
+For a public image and prompt, select the hosted backend explicitly. It requires Pillow 10 or newer.
 
 ```bash
 python skills/nv-reason-cxr/scripts/run_nv_reason_cxr.py PATH_TO_CXR_OR_FIXTURE \
   --prompt "Find abnormalities and support devices." \
-  --backend hf-space-api
+  --backend hf-space-api --confirm-public-upload
 ```
 
 Do not invent `Medical AI Skills run`, `eval_engine/run.py`, `infer.py`, or
@@ -100,17 +107,20 @@ that will run the skill:
 pip install torch==2.7.1 torchvision==0.22.1 transformers==4.56.1 Pillow
 ```
 
-The model weights are loaded from `nvidia/NV-Reason-CXR-3B` through
-Transformers. They may download to the Hugging Face cache on first use.
+The model weights and remote model code are loaded from
+`nvidia/NV-Reason-CXR-3B` revision
+`056bd0383b35226554da9dc5866e095df174ae19` through Transformers. They may
+download to the Hugging Face cache on first use.
 Set `TRANSFORMERS_OFFLINE=1` or pass `--local-files-only` only after the
 weights are already cached.
 
 CUDA is expected for practical inference. CPU execution may work for small
 tests but is slow and must be requested explicitly.
 
-For `--backend hf-space-api`, no local PyTorch, Transformers, CUDA, model
-cache, or Hugging Face token is required. The backend sends the image and
-prompt to the public `nvidia/nv-reason-cxr` Hugging Face Space.
+With `--backend hf-space-api`, Pillow re-encodes the image as a PNG with a
+generic filename. The public Hugging Face Space receives the prompt and image
+pixels, including visible text. Use this backend only for inputs cleared for
+public sharing. For private inputs, use the default local backend.
 
 Check the local environment before downloading weights or running inference:
 
@@ -205,7 +215,7 @@ PROMPT
 
 python skills/nv-reason-cxr/scripts/run_nv_reason_cxr.py PATH_TO_CXR.png \
   --prompt "$prompt" \
-  --backend hf-space-api
+  --backend hf-space-api --confirm-public-upload
 ```
 
 Use `IFS= read -r -d '' prompt <<'PROMPT'`, not command substitution, for long
@@ -232,7 +242,7 @@ For public API inference without installing model packages locally:
 ```bash
 python skills/nv-reason-cxr/scripts/run_nv_reason_cxr.py PATH_TO_CXR.png \
   --prompt "Find abnormalities and support devices." \
-  --backend hf-space-api
+  --backend hf-space-api --confirm-public-upload
 ```
 
 For user requests that include local path or backend instructions, keep those
@@ -245,12 +255,10 @@ User request: find abnormalities in ~/Desktop/363.jpg (use API)
 ```bash
 python skills/nv-reason-cxr/scripts/run_nv_reason_cxr.py ~/Desktop/363.jpg \
   --prompt "Find abnormalities and support devices." \
-  --backend hf-space-api
+  --backend hf-space-api --confirm-public-upload
 ```
 
-Use the wrapper script directly for agent-generated commands. Do not replace
-it with `eval_engine/run.py` unless the user explicitly asks to run the eval
-harness. Do not redirect stdout with `>` in generated commands: callers and
+Use the wrapper script directly for agent-generated commands. Do not redirect stdout with `>` in generated commands: callers and
 the eval harness read the wrapper's stdout JSON to verify the run. The direct
 runnable surface is:
 
@@ -279,7 +287,10 @@ python skills/nv-reason-cxr/scripts/run_nv_reason_cxr.py PATH_TO_CXR.jpg \
 Flags:
 
 - `--backend local|hf-space-api` — inference backend, default `local`.
-- `--model-id` — Hugging Face model id, default `nvidia/NV-Reason-CXR-3B`.
+- `--confirm-public-upload` — required for a live `hf-space-api` run; pass it
+  only after the user agrees to send the prompt and image pixels to the public
+  Space.
+- `--model-id` — Hugging Face model ID or local directory, default `nvidia/NV-Reason-CXR-3B`. Model and processor load the same pinned revision. The result records that revision for Hub models.
 - `--device auto|cuda|cpu` — default `auto`, using CUDA when available.
 - `--allow-cpu` — required for live CPU inference; CPU runs can be very slow.
 - `--torch-dtype auto|float16|bfloat16|float32` — default `auto`, using
@@ -314,13 +325,13 @@ The `hf-space-api` backend calls the fixed public Hugging Face Space at
 
 ## Fixture Smoke Test
 
-The committed fixture uses a generated synthetic PNG and mock mode so the
-eval harness can verify the wrapper without downloading weights:
+The committed fixture uses a generated synthetic PNG and mock mode, so the
+wrapper can be checked without downloading weights:
 
 ```bash
-python eval_engine/run.py skills/nv-reason-cxr \
-  --fixture skills/nv-reason-cxr/fixtures/synthetic_cxr_input.json \
-  --out runs/nv_reason_cxr_smoke
+python skills/nv-reason-cxr/scripts/run_nv_reason_cxr.py \
+  skills/nv-reason-cxr/fixtures/synthetic_cxr_input.json \
+  --mock --out-dir runs/nv_reason_cxr_smoke
 ```
 
 ## Limits
